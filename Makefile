@@ -38,7 +38,7 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 GCI = $(LOCALBIN)/gci
 
 ## Tool Versions
-GOLANGCI_LINT_VERSION ?= v2.12.2
+GOLANGCI_LINT_VERSION ?= v2.15.0
 GCI_VERSION ?= v0.13.5
 
 .PHONY: bootstrap
