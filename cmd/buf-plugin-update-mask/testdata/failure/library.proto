@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package library;
+
+import "google/protobuf/field_mask.proto";
+import "../common.proto";
+import "../google.proto";
+import "shared.proto";
+
+message UpdateBookRequest {
+    Book book = 1;
+    google.protobuf.FieldMask update_mask = 2;
+}
+
+message Book {
+    string id = 1;
+    Author author = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
+    repeated Tag tags = 3 [(qdrant.cloud.common.v1.atomic_update) = true];
+    map<string, Tag> tags_by_name = 4 [(qdrant.cloud.common.v1.atomic_update) = true];
+    string title = 5 [(qdrant.cloud.common.v1.atomic_update) = true];
+    Author created_by = 6 [
+        (qdrant.cloud.common.v1.atomic_update) = true,
+        (google.api.field_behavior) = OUTPUT_ONLY
+    ];
+}
+
+message Author {
+    string name = 1;
+    shared.Address address = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
+}
+
+// Only reachable through a repeated field, so mask paths never step into it.
+message Tag {
+    string name = 1;
+    shared.Address origin = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
+}
+
+// Not used by any update request.
+message Report {
+    message Section {
+        shared.Address location = 1 [(qdrant.cloud.common.v1.atomic_update) = true];
+    }
+    Section section = 1 [(qdrant.cloud.common.v1.atomic_update) = true];
+}

@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+// As a commodity, we re-define it here to avoid relying on the real dependency.
+
+package qdrant.cloud.common.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// The extension for marking a message field as atomic in an update mask.
+extend google.protobuf.FieldOptions {
+    // When true, an update_mask may name this message field only as a whole.
+    bool atomic_update = 50001;
+}

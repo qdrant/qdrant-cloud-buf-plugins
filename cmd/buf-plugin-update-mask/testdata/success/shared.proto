@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package shared;
+
+import "../common.proto";
+
+// A type shared between packages, reachable from library.Book.
+message Address {
+    string street = 1;
+    Geo geo = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
+}
+
+message Geo {
+    double lat = 1;
+    double lng = 2;
+}
