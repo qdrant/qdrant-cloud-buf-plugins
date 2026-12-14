@@ -6,8 +6,8 @@ package qdrant.cloud.common.v1;
 
 import "google/protobuf/descriptor.proto";
 
-// The extension for marking a message field as atomic in an update mask.
-extend google.protobuf.FieldOptions {
-    // When true, an update_mask may name this message field only as a whole.
-    bool atomic_update = 50001;
+// The extension for marking a message as atomic in an update mask.
+extend google.protobuf.MessageOptions {
+    // When true, an update_mask may name a field of this message type only as a whole.
+    bool atomic_update = 50014;
 }

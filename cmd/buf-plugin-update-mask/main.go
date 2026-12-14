@@ -1,19 +1,22 @@
 // Package main implements a plugin that checks the
-// (qdrant.cloud.common.v1.atomic_update) field option is only set where it
+// (qdrant.cloud.common.v1.atomic_update) message option is only set where it
 // has an effect.
 //
-// The option sits on a field of a resource message (e.g. BackupSchedule), but
-// the update_mask whose paths it restricts sits on the request message (e.g.
-// UpdateBackupScheduleRequest). The rule therefore works on the whole module:
+// The option sits on a message type (e.g. BillingAddress), but the
+// update_mask whose paths it restricts sits on an update request message
+// (e.g. UpdatePaymentMethodRequest). The rule therefore works on the whole
+// module:
 //
 //  1. Every message with a field named update_mask of type
 //     google.protobuf.FieldMask is an update request. Its other singular
 //     message fields are the resources the mask paths refer to.
-//  2. Starting from those resources, every message reachable through singular
-//     message fields can be named by a mask path. A path can't step into a
-//     repeated or map field, so the walk stops there.
-//  3. A field with atomic_update = true must be a singular message field, must
-//     be declared in a message from step 2, and must not be OUTPUT_ONLY.
+//  2. Starting from those resources, a mask path can name every singular
+//     message field that is not OUTPUT_ONLY. A path can't step into a
+//     repeated or map field, an OUTPUT_ONLY field, or below a field whose
+//     type is itself atomic, so the walk stops there.
+//  3. A message with atomic_update = true must be the type of at least one
+//     field from step 2. Otherwise no mask path can name it and the option
+//     has no effect.
 //
 // To use this plugin:
 //
@@ -58,7 +61,7 @@ var (
 	atomicUpdateRuleSpec = &check.RuleSpec{
 		ID:      atomicUpdateRuleID,
 		Default: true,
-		Purpose: `Checks that the atomic_update field option is only set on singular message fields that an update_mask path can reach.`,
+		Purpose: `Checks that the atomic_update message option is only set on messages that an update_mask path can name.`,
 		Type:    check.RuleTypeLint,
 		Handler: check.RuleHandlerFunc(checkAtomicUpdate),
 	}
@@ -67,7 +70,7 @@ var (
 			atomicUpdateRuleSpec,
 		},
 		Info: &info.Spec{
-			Documentation: `A plugin that checks field options related to update_mask based partial updates.`,
+			Documentation: `A plugin that checks options related to update_mask based partial updates.`,
 			SPDXLicenseID: "",
 			LicenseURL:    "",
 		},
@@ -78,10 +81,66 @@ func main() {
 	check.Main(spec)
 }
 
-// checkAtomicUpdate reports every field with atomic_update = true that has no
-// effect. Reachability is computed from all files in the request, imports
-// included, because a resource may live in a different file than its request.
-// Annotations are only added for fields in non-import files.
+// options reads the custom options of descriptors. The options as given hold
+// extensions that the plugin binary has no generated Go types for as unknown
+// fields, so they are re-read with a resolver that knows them.
+type options struct {
+	resolver      *protoregistry.Types
+	atomicUpdate  protoreflect.ExtensionType
+	fieldBehavior protoreflect.ExtensionType // nil if not declared
+}
+
+// isAtomic reports whether msg has atomic_update = true.
+func (o *options) isAtomic(msg protoreflect.MessageDescriptor) (bool, error) {
+	resolved, err := o.resolve(msg.Options(), new(descriptorpb.MessageOptions))
+	if err != nil || resolved == nil {
+		return false, err
+	}
+	return resolved.Get(o.atomicUpdate.TypeDescriptor()).Bool(), nil
+}
+
+// isOutputOnly reports whether field has (google.api.field_behavior) = OUTPUT_ONLY.
+func (o *options) isOutputOnly(field protoreflect.FieldDescriptor) (bool, error) {
+	if o.fieldBehavior == nil {
+		return false, nil
+	}
+	resolved, err := o.resolve(field.Options(), new(descriptorpb.FieldOptions))
+	if err != nil || resolved == nil || !resolved.Has(o.fieldBehavior.TypeDescriptor()) {
+		return false, err
+	}
+	behaviors := resolved.Get(o.fieldBehavior.TypeDescriptor()).List()
+	for i := 0; i < behaviors.Len(); i++ {
+		if behaviors.Get(i).Enum() == outputOnlyFieldBehavior {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// resolve re-reads opts into into with the known extensions parsed. It
+// returns nil if opts is empty.
+func (o *options) resolve(opts proto.Message, into proto.Message) (protoreflect.Message, error) {
+	if opts == nil || !opts.ProtoReflect().IsValid() {
+		return nil, nil
+	}
+	raw, err := proto.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if err := (proto.UnmarshalOptions{Resolver: o.resolver}).Unmarshal(raw, into); err != nil {
+		return nil, err
+	}
+	return into.ProtoReflect(), nil
+}
+
+// checkAtomicUpdate reports every message with atomic_update = true that no
+// update_mask path can name. Paths are computed from all files in the
+// request, imports included, because a message may be used in a different
+// file than the one declaring it. Annotations are only added for messages in
+// non-import files.
 func checkAtomicUpdate(_ context.Context, responseWriter check.ResponseWriter, request check.Request) error {
 	files := request.FileDescriptors()
 	extensions := findExtensions(files, atomicUpdateExtensionName, fieldBehaviorExtensionName)
@@ -90,38 +149,43 @@ func checkAtomicUpdate(_ context.Context, responseWriter check.ResponseWriter, r
 		// The option isn't declared anywhere, so nothing can use it.
 		return nil
 	}
-	resolver := new(protoregistry.Types)
+	opts := &options{
+		resolver:      new(protoregistry.Types),
+		atomicUpdate:  atomicUpdate,
+		fieldBehavior: extensions[fieldBehaviorExtensionName],
+	}
 	for _, ext := range extensions {
-		if err := resolver.RegisterExtension(ext); err != nil {
+		if err := opts.resolver.RegisterExtension(ext); err != nil {
 			return err
 		}
 	}
-	fieldBehavior := extensions[fieldBehaviorExtensionName]
-	reachable := reachableMessages(files)
+	nameable, err := nameableMessages(files, opts)
+	if err != nil {
+		return err
+	}
 
 	for _, file := range files {
 		if file.IsImport() {
 			continue
 		}
-		var err error
 		forEachMessage(file.ProtoreflectFileDescriptor().Messages(), func(msg protoreflect.MessageDescriptor) {
-			fields := msg.Fields()
-			for i := 0; i < fields.Len() && err == nil; i++ {
-				field := fields.Get(i)
-				var options protoreflect.Message
-				options, err = resolveFieldOptions(field, resolver)
-				if err != nil || options == nil {
-					continue
-				}
-				if !options.Get(atomicUpdate.TypeDescriptor()).Bool() {
-					continue
-				}
-				if reason := ineffectiveReason(field, reachable, options, fieldBehavior); reason != "" {
-					responseWriter.AddAnnotation(
-						check.WithMessage(fmt.Sprintf("atomic_update on %s has no effect: %s", displayName(field), reason)),
-						check.WithDescriptor(field),
-					)
-				}
+			if err != nil {
+				return
+			}
+			var atomic bool
+			if atomic, err = opts.isAtomic(msg); err != nil || !atomic {
+				return
+			}
+			if _, ok := nameable[msg.FullName()]; !ok {
+				responseWriter.AddAnnotation(
+					check.WithMessage(fmt.Sprintf(
+						"atomic_update on %s has no effect: no update_mask path can name a field of this type "+
+							"(it is only used in repeated, map or OUTPUT_ONLY fields, below another atomic message, "+
+							"or outside any update_mask resource)",
+						displayName(msg),
+					)),
+					check.WithDescriptor(msg),
+				)
 			}
 		})
 		if err != nil {
@@ -131,70 +195,65 @@ func checkAtomicUpdate(_ context.Context, responseWriter check.ResponseWriter, r
 	return nil
 }
 
-// ineffectiveReason returns why atomic_update has no effect on field, or an
-// empty string if it does have an effect.
-func ineffectiveReason(
-	field protoreflect.FieldDescriptor,
-	reachable map[protoreflect.FullName]struct{},
-	options protoreflect.Message,
-	fieldBehavior protoreflect.ExtensionType,
-) string {
-	switch {
-	case field.IsMap():
-		return "it is a map field, and update_mask paths can't name anything below a map"
-	case field.IsList():
-		return "it is a repeated field, and update_mask paths can't name anything below a repeated field"
-	case !isMessageField(field):
-		return "it is a scalar field, so there are no subfields to restrict; set it only on message fields"
-	}
-	parent := field.ContainingMessage()
-	if _, ok := reachable[parent.FullName()]; !ok {
-		return fmt.Sprintf("%s is not reachable from any update_mask resource", displayName(parent))
-	}
-	if fieldBehavior != nil && options.Has(fieldBehavior.TypeDescriptor()) {
-		behaviors := options.Get(fieldBehavior.TypeDescriptor()).List()
-		for i := 0; i < behaviors.Len(); i++ {
-			if behaviors.Get(i).Enum() == outputOnlyFieldBehavior {
-				return "the field is OUTPUT_ONLY, so update_mask paths never name it"
-			}
-		}
-	}
-	return ""
-}
-
-// reachableMessages returns the full names of all messages an update_mask path
-// can step into: the resources of every update request, and everything below
-// them through singular message fields.
-func reachableMessages(files []descriptor.FileDescriptor) map[protoreflect.FullName]struct{} {
-	reachable := make(map[protoreflect.FullName]struct{})
-	var visit func(msg protoreflect.MessageDescriptor)
-	visit = func(msg protoreflect.MessageDescriptor) {
-		if _, ok := reachable[msg.FullName()]; ok {
-			return
-		}
-		reachable[msg.FullName()] = struct{}{}
+// nameableMessages returns the full names of all message types that an
+// update_mask path can name as a field: the types of every singular,
+// non-OUTPUT_ONLY message field below an update request's resources. The
+// walk doesn't step below atomic messages, because paths can't go there.
+func nameableMessages(files []descriptor.FileDescriptor, opts *options) (map[protoreflect.FullName]struct{}, error) {
+	nameable := make(map[protoreflect.FullName]struct{})
+	var visit func(msg protoreflect.MessageDescriptor) error
+	visit = func(msg protoreflect.MessageDescriptor) error {
 		fields := msg.Fields()
 		for i := 0; i < fields.Len(); i++ {
-			if field := fields.Get(i); isSingularMessageField(field) {
-				visit(field.Message())
+			field := fields.Get(i)
+			if !isSingularMessageField(field) {
+				continue
+			}
+			outputOnly, err := opts.isOutputOnly(field)
+			if err != nil {
+				return err
+			}
+			if outputOnly {
+				continue
+			}
+			child := field.Message()
+			if _, ok := nameable[child.FullName()]; ok {
+				continue
+			}
+			nameable[child.FullName()] = struct{}{}
+			atomic, err := opts.isAtomic(child)
+			if err != nil {
+				return err
+			}
+			if atomic {
+				continue
+			}
+			if err := visit(child); err != nil {
+				return err
 			}
 		}
+		return nil
 	}
+	var err error
 	for _, file := range files {
 		forEachMessage(file.ProtoreflectFileDescriptor().Messages(), func(msg protoreflect.MessageDescriptor) {
-			if !hasUpdateMask(msg) {
+			if err != nil || !hasUpdateMask(msg) {
 				return
 			}
 			fields := msg.Fields()
-			for i := 0; i < fields.Len(); i++ {
+			for i := 0; i < fields.Len() && err == nil; i++ {
 				field := fields.Get(i)
 				if field.Name() != updateMaskFieldName && isSingularMessageField(field) {
-					visit(field.Message())
+					// The resource itself is not named by any path; its fields are.
+					err = visit(field.Message())
 				}
 			}
 		})
+		if err != nil {
+			return nil, err
+		}
 	}
-	return reachable
+	return nameable, nil
 }
 
 // hasUpdateMask reports whether msg has a field update_mask of type
@@ -228,29 +287,6 @@ func findExtensions(files []descriptor.FileDescriptor, names ...protoreflect.Ful
 		})
 	}
 	return found
-}
-
-// resolveFieldOptions returns the options of field, with the extensions in
-// resolver parsed. The options as given hold extensions that the plugin binary
-// has no generated Go types for as unknown fields, so they are re-read here.
-// It returns nil if the field has no options.
-func resolveFieldOptions(field protoreflect.FieldDescriptor, resolver *protoregistry.Types) (protoreflect.Message, error) {
-	options, ok := field.Options().(*descriptorpb.FieldOptions)
-	if !ok || options == nil {
-		return nil, nil
-	}
-	raw, err := proto.Marshal(options)
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	resolved := new(descriptorpb.FieldOptions)
-	if err := (proto.UnmarshalOptions{Resolver: resolver}).Unmarshal(raw, resolved); err != nil {
-		return nil, err
-	}
-	return resolved.ProtoReflect(), nil
 }
 
 // forEachMessage calls fn for each message in msgs and, recursively, for each

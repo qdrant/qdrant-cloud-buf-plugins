@@ -6,6 +6,8 @@ import (
 	"buf.build/go/bufplugin/check/checktest"
 )
 
+const noEffectReason = "no update_mask path can name a field of this type (it is only used in repeated, map or OUTPUT_ONLY fields, below another atomic message, or outside any update_mask resource)"
+
 func TestSpec(t *testing.T) {
 	t.Parallel()
 	checktest.SpecTest(t, spec)
@@ -39,79 +41,68 @@ func TestFailure(t *testing.T) {
 		ExpectedAnnotations: []checktest.ExpectedAnnotation{
 			{
 				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Book.tags has no effect: it is a repeated field, and update_mask paths can't name anything below a repeated field",
+				Message: "atomic_update on Tag has no effect: " + noEffectReason,
 				FileLocation: &checktest.ExpectedFileLocation{
 					FileName:    "library.proto",
-					StartLine:   17,
-					StartColumn: 4,
-					EndLine:     17,
-					EndColumn:   74,
+					StartLine:   35,
+					StartColumn: 0,
+					EndLine:     38,
+					EndColumn:   1,
 				},
 			},
 			{
 				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Book.tags_by_name has no effect: it is a map field, and update_mask paths can't name anything below a map",
+				Message: "atomic_update on Label has no effect: " + noEffectReason,
 				FileLocation: &checktest.ExpectedFileLocation{
 					FileName:    "library.proto",
-					StartLine:   18,
-					StartColumn: 4,
-					EndLine:     18,
-					EndColumn:   86,
+					StartLine:   41,
+					StartColumn: 0,
+					EndLine:     44,
+					EndColumn:   1,
 				},
 			},
 			{
 				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Book.title has no effect: it is a scalar field, so there are no subfields to restrict; set it only on message fields",
+				Message: "atomic_update on Stats has no effect: " + noEffectReason,
 				FileLocation: &checktest.ExpectedFileLocation{
 					FileName:    "library.proto",
-					StartLine:   19,
-					StartColumn: 4,
-					EndLine:     19,
-					EndColumn:   69,
+					StartLine:   47,
+					StartColumn: 0,
+					EndLine:     50,
+					EndColumn:   1,
 				},
 			},
 			{
 				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Book.created_by has no effect: the field is OUTPUT_ONLY, so update_mask paths never name it",
+				Message: "atomic_update on Shelf has no effect: " + noEffectReason,
 				FileLocation: &checktest.ExpectedFileLocation{
 					FileName:    "library.proto",
-					StartLine:   20,
-					StartColumn: 4,
-					EndLine:     23,
-					EndColumn:   6,
+					StartLine:   53,
+					StartColumn: 0,
+					EndLine:     56,
+					EndColumn:   1,
 				},
 			},
 			{
 				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Tag.origin has no effect: Tag is not reachable from any update_mask resource",
+				Message: "atomic_update on Report has no effect: " + noEffectReason,
 				FileLocation: &checktest.ExpectedFileLocation{
 					FileName:    "library.proto",
-					StartLine:   34,
-					StartColumn: 4,
-					EndLine:     34,
-					EndColumn:   78,
+					StartLine:   59,
+					StartColumn: 0,
+					EndLine:     62,
+					EndColumn:   1,
 				},
 			},
 			{
 				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Report.Section.location has no effect: Report.Section is not reachable from any update_mask resource",
+				Message: "atomic_update on Address has no effect: " + noEffectReason,
 				FileLocation: &checktest.ExpectedFileLocation{
-					FileName:    "library.proto",
-					StartLine:   40,
-					StartColumn: 8,
-					EndLine:     40,
-					EndColumn:   84,
-				},
-			},
-			{
-				RuleID:  atomicUpdateRuleID,
-				Message: "atomic_update on Report.section has no effect: Report is not reachable from any update_mask resource",
-				FileLocation: &checktest.ExpectedFileLocation{
-					FileName:    "library.proto",
-					StartLine:   42,
-					StartColumn: 4,
-					EndLine:     42,
-					EndColumn:   72,
+					FileName:    "shared.proto",
+					StartLine:   7,
+					StartColumn: 0,
+					EndLine:     10,
+					EndColumn:   1,
 				},
 			},
 		},

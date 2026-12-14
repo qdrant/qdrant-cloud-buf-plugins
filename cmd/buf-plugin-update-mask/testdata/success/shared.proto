@@ -4,10 +4,11 @@ package shared;
 
 import "../common.proto";
 
-// A type shared between packages, reachable from library.Book.
+// A type shared between packages, named by library.Book.shipping_address.
 message Address {
+    option (qdrant.cloud.common.v1.atomic_update) = true;
     string street = 1;
-    Geo geo = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
+    Geo geo = 2;
 }
 
 message Geo {

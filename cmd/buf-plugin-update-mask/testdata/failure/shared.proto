@@ -4,13 +4,8 @@ package shared;
 
 import "../common.proto";
 
-// A type shared between packages, reachable from library.Book.
+// Only used below library.Author, which is atomic, so no path reaches it.
 message Address {
+    option (qdrant.cloud.common.v1.atomic_update) = true;
     string street = 1;
-    Geo geo = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
-}
-
-message Geo {
-    double lat = 1;
-    double lng = 2;
 }

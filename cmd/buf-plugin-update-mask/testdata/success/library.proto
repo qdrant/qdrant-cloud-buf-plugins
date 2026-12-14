@@ -14,29 +14,34 @@ message UpdateBookRequest {
 
 message Book {
     string id = 1;
-    Author author = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
+    Author author = 2;
     repeated Tag tags = 3;
-    Author reviewer = 4 [(qdrant.cloud.common.v1.atomic_update) = false];
     oneof format {
-        Paperback paperback = 5 [(qdrant.cloud.common.v1.atomic_update) = true];
+        Paperback paperback = 4;
     }
-    Author created_by = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+    Author created_by = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+    shared.Address shipping_address = 6;
 }
 
+// Named by Book.author.
 message Author {
+    option (qdrant.cloud.common.v1.atomic_update) = true;
     string name = 1;
-    shared.Address address = 2 [(qdrant.cloud.common.v1.atomic_update) = true];
 }
 
 message Paperback {
-    Dimensions dimensions = 1 [(qdrant.cloud.common.v1.atomic_update) = true];
+    Dimensions dimensions = 1;
 }
 
+// Named through a oneof member.
 message Dimensions {
+    option (qdrant.cloud.common.v1.atomic_update) = true;
     int32 width = 1;
     int32 height = 2;
 }
 
+// Explicitly false, so never flagged.
 message Tag {
+    option (qdrant.cloud.common.v1.atomic_update) = false;
     string name = 1;
 }
